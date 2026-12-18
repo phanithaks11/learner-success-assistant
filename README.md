@@ -43,10 +43,39 @@ Defaults: catalog `phanitha_test_catalog`, schema `coursera_learner_success`, SQ
 3. New session: "Hi, I'm back. What should I do next?" - memory recall
 4. Show the MLflow traces and the interventions / memory tables
 
+## Agent Bricks CLI project (`agent_bricks/`)
+
+The notebook agent is migrated to an Agent Bricks CLI project, scaffolded with `agentbricks init --framework langgraph --disable-chat-app` (databricks-agentbricks 0.13.0, Beta).
+
+| Notebook (04) | Agent Bricks project |
+| --- | --- |
+| Custom `StateGraph` supervisor | `langchain.agents.create_agent` supervisor in `agent/agent.py`, worker agents as tools |
+| Hand-built MCP clients for UC functions | `[[tools]]` uc_function entries in `agent.toml` (`agentbricks tools add uc-function`) |
+| AI Search MCP client | `DatabricksMCPServer` for `/api/2.0/mcp/vector-search/{catalog}/{schema}` in `agent/mcps.py` |
+| Worker agents and prompts | `agent/learner.py` |
+| `learner_memory` Delta table + `recall_memory` node | Managed memory store (`[memory_store]` in `agent.toml`), `remember` / `recall` tools |
+| In-notebook sessions | Managed session store (`[session_store]`) |
+| `mlflow.langchain.autolog` | `[tracing]` experiment in `agent.toml` |
+| `databricks-claude-sonnet-5-5` endpoint | `system.ai.claude-sonnet-5-5` through Unity Gateway |
+
+Run from `agent_bricks/`:
+
+```bash
+uv tool install databricks-agentbricks
+agentbricks login --profile <profile>
+cp .env.example .env
+uv run pytest
+agentbricks dev      # local test
+agentbricks deploy   # provisions memory/session stores, tracing, and the app
+```
+
+Settings come from environment variables: `LSA_CATALOG`, `LSA_SCHEMA`, `LSA_WAREHOUSE_ID`, `LSA_LEARNER_ID` (demo mapping of the signed-in user to a learner, default `L0001`). Memory and session stores are off in local dev unless `AGENT_MEMORY_STORE` / `AGENT_SESSION_STORE` are set in `.env`.
+
+Before deploying, grant the app's service principal `CAN USE` on the SQL warehouse and `MODIFY` on the `interventions` table, which `log_intervention` writes to. The UC function tools in `agent.toml` run as the signed-in user (`auth = "user"`). The AI Search server in `agent/mcps.py` uses the app's workspace client, so also grant the service principal access to the `course_doc_chunks_index` index.
+
 ## Roadmap
 
-- Move memory to Lakebase
+- Deploy the Agent Bricks project and verify managed memory across sessions
 - MLflow evaluation set and judges
-- Deploy to a serving endpoint and add a Databricks App UI
 
 All data is synthetic.
