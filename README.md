@@ -71,7 +71,7 @@ agentbricks deploy   # provisions memory/session stores, tracing, and the app
 
 Settings come from environment variables: `LSA_CATALOG`, `LSA_SCHEMA`, `LSA_WAREHOUSE_ID`, `LSA_LEARNER_ID` (demo mapping of the signed-in user to a learner, default `L0001`). Memory and session stores are off in local dev unless `AGENT_MEMORY_STORE` / `AGENT_SESSION_STORE` are set in `.env`.
 
-Before deploying, grant the app's service principal `CAN USE` on the SQL warehouse and `MODIFY` on the `interventions` table, which `log_intervention` writes to. The UC function tools in `agent.toml` run as the signed-in user (`auth = "user"`). The AI Search server in `agent/mcps.py` uses the app's workspace client, so also grant the service principal access to the `course_doc_chunks_index` index.
+Before deploying, grant the app's service principal `CAN USE` on the SQL warehouse and `MODIFY` on the `interventions` table, which `log_intervention` writes to. All tools run as the app's service principal: the UC function tools in `agent.toml` use `auth = "app"`, and the AI Search server in `agent/mcps.py` uses the app's workspace client. So also grant the service principal `EXECUTE` on `get_learner_progress` and `get_recent_interventions` and access to the `course_doc_chunks_index` index. (`auth = "user"` requires Databricks Apps user-authorization scopes and makes bearer-token calls such as `agentbricks endpoint invoke` fail with `MCP_USER_AUTH_REQUIRED`.)
 
 ## Roadmap
 
