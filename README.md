@@ -66,16 +66,77 @@ agentbricks login --profile <profile>
 cp .env.example .env
 uv run pytest
 agentbricks dev      # local test
-agentbricks deploy   # provisions memory/session stores, tracing, and the app
 ```
 
 Settings come from environment variables: `LSA_CATALOG`, `LSA_SCHEMA`, `LSA_WAREHOUSE_ID`, `LSA_LEARNER_ID` (demo mapping of the signed-in user to a learner, default `L0001`). Memory and session stores are off in local dev unless `AGENT_MEMORY_STORE` / `AGENT_SESSION_STORE` are set in `.env`.
 
-Before deploying, grant the app's service principal `CAN USE` on the SQL warehouse and `MODIFY` on the `interventions` table, which `log_intervention` writes to. All tools run as the app's service principal: the UC function tools in `agent.toml` use `auth = "app"`, and the AI Search server in `agent/mcps.py` uses the app's workspace client. So also grant the service principal `EXECUTE` on `get_learner_progress` and `get_recent_interventions` and access to the `course_doc_chunks_index` index. (`auth = "user"` requires Databricks Apps user-authorization scopes and makes bearer-token calls such as `agentbricks endpoint invoke` fail with `MCP_USER_AUTH_REQUIRED`.)
+All tools run as the app's service principal: the UC function tools in `agent.toml` use `auth = "app"`, and the AI Search server in `agent/mcps.py` uses the app's workspace client. (`auth = "user"` requires Databricks Apps user-authorization scopes and makes bearer-token calls such as `agentbricks endpoint invoke` fail with `MCP_USER_AUTH_REQUIRED`.)
+
+## Deployment
+
+The deployed app is `agent-bricks-learner-su-xwaytt` (from `deployment_name` in `agent.toml`).
+
+### Prerequisites
+
+- The Agent Memory Sessions preview is enabled in the workspace (otherwise deploy fails with `FEATURE_DISABLED`).
+- Notebooks 01-03 have run and the `course_doc_chunks_index` index exists.
+
+### Option A: workspaces that allow workspace-folder app deploys
+
+```bash
+cd agent_bricks
+agentbricks deploy --no-wait
+agentbricks deployments wait agent-bricks-learner-su-xwaytt
+```
+
+This creates the app, the memory and session stores, the Runtime Store, the tracing experiment, and the `EXECUTE` resources for the UC function tools, then uploads and deploys the source.
+
+### Option B: workspaces that only allow Git-backed apps
+
+If deploy fails with "Git repository is required for Databricks Apps" or "Apps in this workspace can only be deployed from Git", Agent Bricks CLI 0.13.0 can't do the rollout, because it only deploys from a workspace folder. Use it for provisioning and deploy the code from Git:
+
+1. Create the app with this repo attached (public repo, or add a GitHub credential for the app's service principal for a private repo):
+
+   ```bash
+   databricks apps create --no-wait --json '{"name": "agent-bricks-learner-su-xwaytt", "git_repository": {"url": "https://github.com/phanithaks11/learner-success-assistant", "provider": "gitHub"}}'
+   ```
+
+2. Run `agentbricks deploy` from `agent_bricks/`. It provisions the stores, Runtime Store, tracing, and tool grants on the existing app and writes the final env into `app.yaml`, then fails only at the source rollout. That failure is expected.
+3. Commit and push the updated `app.yaml`. The deployed app reads it from Git, so it must carry the generated env (tracing experiment ID, store names, Runtime Store settings). The values in this repo are for the original workspace; regenerate them for a new one.
+4. Add the SQL warehouse as an app resource, keeping the existing resources (`databricks apps create-update <app> --json '{"update_mask": "resources", ...}'` with a `sql_warehouse` entry, `CAN_USE`).
+5. Check that `databricks apps get agent-bricks-learner-su-xwaytt` shows `compute_status.state` = `ACTIVE`, then deploy:
+
+   ```bash
+   databricks apps deploy agent-bricks-learner-su-xwaytt --git-branch main --git-source-code-path agent_bricks
+   ```
+
+To ship code changes, push to `main` and rerun step 5. Rerun steps 2-3 only when `agent.toml` resources change.
+
+### Grants for the app's service principal
+
+Granted by deploy or app resources: `USE CATALOG` / `USE SCHEMA`, `EXECUTE` on `get_learner_progress` and `get_recent_interventions`, and `CAN USE` on the SQL warehouse (Option B step 4).
+
+Grant manually (replace `<sp-client-id>` with `service_principal_client_id` from `databricks apps get`):
+
+```sql
+GRANT SELECT ON TABLE phanitha_test_catalog.coursera_learner_success.course_doc_chunks_index TO `<sp-client-id>`;
+GRANT SELECT, MODIFY ON TABLE phanitha_test_catalog.coursera_learner_success.interventions TO `<sp-client-id>`;
+```
+
+### Test the deployed agent
+
+Apps API routes require OAuth, so a personal access token profile can't call the app. Sign in with `databricks auth login`, then:
+
+```bash
+agentbricks endpoint invoke agent-bricks-learner-su-xwaytt --path /api/invocations \
+  --json '{"id":"00000000-0000-4000-8000-000000000001","session_id":"demo-1","input":[{"role":"user","content":"Can I get an extension on my deadline?"}]}'
+```
+
+Traces land in the `/Shared/agentbricks_traces/learner-success-assistant-xwaytt` experiment.
 
 ## Roadmap
 
-- Deploy the Agent Bricks project and verify managed memory across sessions
+- Verify the deployed agent end to end and managed memory across sessions
 - MLflow evaluation set and judges
 
 All data is synthetic.
